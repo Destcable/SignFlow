@@ -1,7 +1,7 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Document, Signature, PlacedSignature, PlacedStamp } from "@shared/schema";
 
@@ -24,9 +24,16 @@ export default function DocumentWorkspace({
 }: DocumentWorkspaceProps) {
   const [zoom, setZoom] = useState(100);
   const [tool, setTool] = useState<'select' | 'move'>('select');
+  const [dragging, setDragging] = useState<{ type: 'signature' | 'stamp', index: number } | null>(null);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+
+  // Get all signatures for display
+  const { data: allSignatures = [] } = useQuery<Signature[]>({
+    queryKey: ['/api/signatures'],
+  });
 
   const uploadMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -106,6 +113,79 @@ export default function DocumentWorkspace({
     setZoom(prev => Math.max(prev - 25, 50));
   };
 
+  const handleElementMouseDown = useCallback((event: React.MouseEvent, type: 'signature' | 'stamp', index: number) => {
+    if (tool !== 'move') return;
+    
+    event.preventDefault();
+    event.stopPropagation();
+    
+    const rect = event.currentTarget.getBoundingClientRect();
+    const parentRect = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!parentRect) return;
+
+    setDragging({ type, index });
+    setDragOffset({
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top
+    });
+  }, [tool]);
+
+  const handleMouseMove = useCallback((event: React.MouseEvent) => {
+    if (!dragging || !currentDocument) return;
+    
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left - dragOffset.x;
+    const y = event.clientY - rect.top - dragOffset.y;
+
+    if (dragging.type === 'signature') {
+      const signatures = [...(currentDocument.signatures as PlacedSignature[])];
+      if (signatures[dragging.index]) {
+        signatures[dragging.index] = { ...signatures[dragging.index], x: Math.max(0, x), y: Math.max(0, y) };
+        onPlaceSignature(signatures[dragging.index]);
+      }
+    } else {
+      const stamps = [...(currentDocument.stamps as PlacedStamp[])];
+      if (stamps[dragging.index]) {
+        stamps[dragging.index] = { ...stamps[dragging.index], x: Math.max(0, x), y: Math.max(0, y) };
+        onPlaceStamp(stamps[dragging.index]);
+      }
+    }
+  }, [dragging, currentDocument, dragOffset, onPlaceSignature, onPlaceStamp]);
+
+  const handleMouseUp = useCallback(() => {
+    setDragging(null);
+    setDragOffset({ x: 0, y: 0 });
+  }, []);
+
+  const handleElementDoubleClick = useCallback((type: 'signature' | 'stamp', index: number) => {
+    if (!currentDocument) return;
+    
+    if (type === 'signature') {
+      const signatures = [...(currentDocument.signatures as PlacedSignature[])];
+      signatures.splice(index, 1);
+      onPlaceSignature(signatures[0] || { signatureId: '', x: 0, y: 0, width: 0, height: 0 });
+      
+      setCurrentDocument({
+        ...currentDocument,
+        signatures: signatures
+      });
+    } else {
+      const stamps = [...(currentDocument.stamps as PlacedStamp[])];
+      stamps.splice(index, 1);
+      onPlaceStamp(stamps[0] || { type: 'date', x: 0, y: 0, width: 0, height: 0 });
+      
+      setCurrentDocument({
+        ...currentDocument,
+        stamps: stamps
+      });
+    }
+    
+    toast({
+      title: "Элемент удален",
+      description: `${type === 'signature' ? 'Подпись' : 'Штамп'} удален с документа`,
+    });
+  }, [currentDocument, onPlaceSignature, onPlaceStamp, toast]);
+
   const getStampStyle = (stampType: string) => {
     const styles = {
       date: 'bg-indigo-100 border-indigo-300 text-indigo-800',
@@ -130,6 +210,7 @@ export default function DocumentWorkspace({
               }`}
               onClick={() => setTool('select')}
               data-testid="tool-select"
+              title="Режим размещения подписей и штампов"
             >
               <i className="fas fa-mouse-pointer mr-1"></i>
               Выбрать
@@ -142,11 +223,26 @@ export default function DocumentWorkspace({
               }`}
               onClick={() => setTool('move')}
               data-testid="tool-move"
+              title="Режим перемещения элементов"
             >
               <i className="fas fa-hand-paper mr-1"></i>
               Переместить
             </button>
           </div>
+          
+          {tool === 'select' && (selectedSignature || selectedStamp) && (
+            <div className="text-sm text-gray-600 bg-blue-50 px-3 py-1 rounded-md">
+              <i className="fas fa-info-circle mr-1"></i>
+              Кликните на документе для размещения {selectedSignature ? 'подписи' : 'штампа'}
+            </div>
+          )}
+          
+          {tool === 'move' && (
+            <div className="text-sm text-gray-600 bg-orange-50 px-3 py-1 rounded-md">
+              <i className="fas fa-info-circle mr-1"></i>
+              Перетаскивайте элементы, двойной клик для удаления
+            </div>
+          )}
           
           <div className="h-6 w-px bg-gray-300"></div>
           
@@ -225,9 +321,12 @@ export default function DocumentWorkspace({
         {currentDocument ? (
           <div className="max-w-4xl mx-auto">
             <div 
-              className="bg-white rounded-lg shadow-lg relative cursor-crosshair"
+              className={`bg-white rounded-lg shadow-lg relative ${tool === 'select' ? 'cursor-crosshair' : 'cursor-default'}`}
               style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top center' }}
               onClick={handleDocumentClick}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onMouseLeave={handleMouseUp}
               data-testid="document-canvas"
             >
               {/* Document Image */}
@@ -238,38 +337,66 @@ export default function DocumentWorkspace({
               />
               
               {/* Placed Signatures */}
-              {(currentDocument.signatures as PlacedSignature[])?.map((placedSig, index) => (
-                <div
-                  key={`signature-${index}`}
-                  className="absolute border-2 border-indigo-300 bg-indigo-100 bg-opacity-50 rounded cursor-move"
-                  style={{
-                    left: placedSig.x,
-                    top: placedSig.y,
-                    width: placedSig.width,
-                    height: placedSig.height
-                  }}
-                  data-testid={`placed-signature-${index}`}
-                >
-                  <div className="w-full h-full flex items-center justify-center text-indigo-700 text-xs font-medium">
-                    Подпись
+              {(currentDocument.signatures as PlacedSignature[])?.map((placedSig, index) => {
+                const signatureData = allSignatures.find(sig => sig.id === placedSig.signatureId);
+                return (
+                  <div
+                    key={`signature-${index}`}
+                    className={`absolute border-2 border-indigo-300 bg-white rounded overflow-hidden ${
+                      tool === 'move' ? 'cursor-move hover:border-indigo-500' : 'cursor-pointer'
+                    }`}
+                    style={{
+                      left: placedSig.x,
+                      top: placedSig.y,
+                      width: placedSig.width,
+                      height: placedSig.height
+                    }}
+                    onMouseDown={(e) => handleElementMouseDown(e, 'signature', index)}
+                    onDoubleClick={() => handleElementDoubleClick('signature', index)}
+                    data-testid={`placed-signature-${index}`}
+                    title="Двойной клик для удаления"
+                  >
+                    {signatureData ? (
+                      <img 
+                        src={signatureData.dataUrl} 
+                        alt={signatureData.name}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-indigo-700 text-xs font-medium bg-indigo-50">
+                        <i className="fas fa-signature mr-1"></i>
+                        Подпись
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
               
               {/* Placed Stamps */}
               {(currentDocument.stamps as PlacedStamp[])?.map((placedStamp, index) => (
                 <div
                   key={`stamp-${index}`}
-                  className={`absolute border-2 rounded px-2 py-1 cursor-move text-xs font-bold ${getStampStyle(placedStamp.type)}`}
+                  className={`absolute border-2 rounded px-2 py-1 text-xs font-bold ${getStampStyle(placedStamp.type)} ${
+                    tool === 'move' ? 'cursor-move hover:opacity-80' : 'cursor-pointer'
+                  }`}
                   style={{
                     left: placedStamp.x,
                     top: placedStamp.y,
                     width: placedStamp.width,
                     height: placedStamp.height
                   }}
+                  onMouseDown={(e) => handleElementMouseDown(e, 'stamp', index)}
+                  onDoubleClick={() => handleElementDoubleClick('stamp', index)}
                   data-testid={`placed-stamp-${index}`}
+                  title="Двойной клик для удаления"
                 >
-                  {placedStamp.text || placedStamp.type}
+                  <div className="flex items-center justify-center h-full">
+                    {placedStamp.type === 'date' && <i className="fas fa-calendar mr-1"></i>}
+                    {placedStamp.type === 'approved' && <i className="fas fa-check-circle mr-1"></i>}
+                    {placedStamp.type === 'pending' && <i className="fas fa-clock mr-1"></i>}
+                    {placedStamp.type === 'rejected' && <i className="fas fa-times-circle mr-1"></i>}
+                    {placedStamp.text || placedStamp.type}
+                  </div>
                 </div>
               ))}
             </div>

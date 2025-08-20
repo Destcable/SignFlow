@@ -63,7 +63,9 @@ export class MemStorage implements IStorage {
     const document: Document = { 
       ...insertDocument, 
       id, 
-      createdAt: new Date()
+      createdAt: new Date(),
+      signatures: insertDocument.signatures || [],
+      stamps: insertDocument.stamps || []
     };
     this.documents.set(id, document);
     return document;

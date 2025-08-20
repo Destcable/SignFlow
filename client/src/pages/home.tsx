@@ -28,7 +28,23 @@ export default function Home() {
   const handlePlaceSignature = (signature: PlacedSignature) => {
     if (!currentDocument) return;
     
-    const updatedSignatures = [...(currentDocument.signatures as PlacedSignature[]), signature];
+    const currentSignatures = currentDocument.signatures as PlacedSignature[];
+    const existingIndex = currentSignatures.findIndex((sig, idx) => 
+      sig.signatureId === signature.signatureId && 
+      Math.abs(sig.x - signature.x) < 10 && 
+      Math.abs(sig.y - signature.y) < 10
+    );
+    
+    let updatedSignatures;
+    if (existingIndex >= 0) {
+      // Update existing signature position
+      updatedSignatures = [...currentSignatures];
+      updatedSignatures[existingIndex] = signature;
+    } else {
+      // Add new signature
+      updatedSignatures = [...currentSignatures, signature];
+    }
+    
     setCurrentDocument({
       ...currentDocument,
       signatures: updatedSignatures
@@ -38,7 +54,23 @@ export default function Home() {
   const handlePlaceStamp = (stamp: PlacedStamp) => {
     if (!currentDocument) return;
     
-    const updatedStamps = [...(currentDocument.stamps as PlacedStamp[]), stamp];
+    const currentStamps = currentDocument.stamps as PlacedStamp[];
+    const existingIndex = currentStamps.findIndex((st, idx) => 
+      st.type === stamp.type && 
+      Math.abs(st.x - stamp.x) < 10 && 
+      Math.abs(st.y - stamp.y) < 10
+    );
+    
+    let updatedStamps;
+    if (existingIndex >= 0) {
+      // Update existing stamp position
+      updatedStamps = [...currentStamps];
+      updatedStamps[existingIndex] = stamp;
+    } else {
+      // Add new stamp
+      updatedStamps = [...currentStamps, stamp];
+    }
+    
     setCurrentDocument({
       ...currentDocument,
       stamps: updatedStamps

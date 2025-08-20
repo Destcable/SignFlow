@@ -178,9 +178,12 @@ export default function SignatureLibrary({ onSignatureSelect, selectedSignature 
 
       {/* Signature Creation Modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl" aria-describedby="signature-creation-description">
           <DialogHeader>
             <DialogTitle>Создать новую подпись</DialogTitle>
+            <p id="signature-creation-description" className="sr-only">
+              Диалог для создания новой подписи. Нарисуйте подпись на холсте и дайте ей название.
+            </p>
           </DialogHeader>
           
           <div className="space-y-4">
